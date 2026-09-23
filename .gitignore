@@ -1,0 +1,9 @@
+# Gaia catalogue files
+*.csv
+
+# Generated catalogues
+results/
+
+# Python temporary files
+__pycache__/
+*.pyc
