@@ -20,3 +20,4 @@ SELECT
     max_phase_coverage,
     min_chi_square
 FROM gaiadr4.vari_rotation_modulation
+where best_rotation_period > 0
