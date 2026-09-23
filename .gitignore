@@ -7,3 +7,6 @@ results/
 # Python temporary files
 __pycache__/
 *.pyc
+
+# Allow small example CSV files
+!examples/*.csv
