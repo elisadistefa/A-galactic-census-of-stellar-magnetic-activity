@@ -1,7 +1,7 @@
-# Queries for Appendix B.1
+# Queries for Appendix B.2
 
 This directory contains the ADQL queries used to retrieve the parameters for
-the binary-contamination analysis presented in Appendix B.1 of the associated
+the binary-contamination analysis presented in Appendix B.2 of the associated
 paper.
 
 The three queries must be run separately in the Gaia Archive:

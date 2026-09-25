@@ -1,5 +1,5 @@
 -- Variability statistics used to distinguish binary candidates from
--- single stars in Appendix B.1 of the associated paper.
+-- single stars in Appendix B.2 of the associated paper.
 
 SELECT
     source_id,
