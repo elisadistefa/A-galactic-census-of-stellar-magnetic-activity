@@ -31,6 +31,15 @@ paper *Gaia Data Release 4: A Galactic census of stellar magnetic activity*.
   paper.
 - `scripts/compute_correlation_parameters.py` computes global colour--magnitude
   correlation indicators from the arrays returned by the Gaia Archive.
+- `scripts/plot_all_rotation_segments.py` plots the Gaia epoch-photometry
+  segments with a measured rotation period, phase-folded according to the
+  period stored for each segment. It can process either one source or a
+  directory containing epoch-photometry files for multiple sources.
+- `scripts/plot_cycle_rotation_segment_catalogue.py` produces a two-panel
+  figure for a source with an activity-cycle solution. The first panel shows
+  the complete Gaia `G`-band time series in which the cycle with period
+  `P_cyc` was detected. The second panel shows a user-selected segment,
+  phase-folded according to the rotation period measured in that segment.
 - `scripts/plot_flare_segments.py` plots Gaia epoch-photometry segments
   containing detected flares and their quiet-state reference models.
 
@@ -38,6 +47,9 @@ paper *Gaia Data Release 4: A Galactic census of stellar magnetic activity*.
 
 - `examples/flare_examples/` contains two reproducible flare-segment examples,
   one for each quiet-state reference model used by the flaring-star pipeline.
+- `examples/source_960233363151631104/` contains Gaia epoch photometry, the
+  corresponding rotational-modulation result, and the reference phase-folded
+  figure produced by `plot_all_rotation_segments.py`.
 
 ## Requirements
 
@@ -68,6 +80,74 @@ python3 scripts/compute_correlation_parameters.py INPUT.vot.gz \
     --p-threshold 0.05
 ```
 
+### Rotation-segment visualisation
+
+#### Retrieving the input files from the Gaia Archive
+
+The inputs used by `plot_all_rotation_segments.py` are official Gaia Archive
+products. For a single source with source identifier `SOURCE_ID`, run the
+following query in the Gaia Archive:
+
+```sql
+SELECT *
+FROM gaiadr4.vari_rotation_modulation
+WHERE source_id = SOURCE_ID
+```
+
+After the query has completed:
+
+1. Download the query-result table using the download icon next to the query
+   summary and save it in VOTable format, for example as
+   `rotational_modulation.vot.gz`.
+2. Select **Search associated data in DataLink**.
+3. From the available associated data, download the epoch-photometry product.
+   This is the Gaia Archive XML/VOTable used as the `--epoch` input.
+
+The same procedure can be used for multiple sources. Run one query that
+returns the required rows from `gaiadr4.vari_rotation_modulation`, then
+download the complete query result as a single VOTable. From the same result,
+select **Search associated data in DataLink** and download the epoch-photometry
+products as a ZIP archive. Extract the archive into one directory before
+running the script in batch mode.
+
+#### Single-source mode
+
+To plot all segments with a measured period for a single source:
+
+```bash
+python3 scripts/plot_all_rotation_segments.py \
+    --epoch epoch_photometry.xml \
+    --segments rotational_modulation.vot.gz \
+    --output folded_rotation_segments.png
+```
+
+The epoch-photometry file must contain the Gaia `source_id`, `g_obs_time`, and
+`g_mag` columns. The rotational-modulation VOTable must contain the row for the
+same source, including the segment boundaries and segment-level rotation
+periods.
+
+#### Batch mode
+
+To process multiple sources, place their Gaia epoch-photometry files in one
+directory and provide a rotational-modulation VOTable containing the
+corresponding sources:
+
+```bash
+python3 scripts/plot_all_rotation_segments.py \
+    --epoch-dir epoch_photometry/ \
+    --segments rotational_modulation.vot.gz \
+    --output-dir folded_rotation_segments/
+```
+
+The rotation-modulation table is read once and matched to each epoch-photometry
+file by `source_id`. Existing output figures are skipped by default, allowing
+an interrupted batch run to be resumed. Use `--overwrite` to recreate them.
+
+An optional maximum false-alarm probability can be imposed in either mode with
+`--max-fap`.
+
+### Flare-segment visualisation
+
 To reproduce the flare-segment figures, follow the instructions in
 `examples/flare_examples/README.md`.
 
@@ -76,6 +156,8 @@ Complete command-line options are available with:
 ```bash
 python3 scripts/classify_quality_samples.py --help
 python3 scripts/compute_correlation_parameters.py --help
+python3 scripts/plot_all_rotation_segments.py --help
+python3 scripts/plot_cycle_rotation_segment_catalogue.py --help
 python3 scripts/plot_flare_segments.py --help
 ```
 

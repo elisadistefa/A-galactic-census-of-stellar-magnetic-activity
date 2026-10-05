@@ -42,6 +42,20 @@ The script itself can be used with any source for which compatible Gaia epoch
 photometry and rotational-modulation files are available.
 
 Optionally, a maximum false-alarm probability can be required with ``--max-fap``.
+
+Batch processing
+----------------
+To process multiple sources, place their Gaia epoch-photometry files in a single directory and provide a rotational-modulation VOTable containing the corresponding sources:
+
+
+    python plot_all_rotation_segments.py \
+        --epoch-dir epoch_photometry \
+        --segments rotational_modulation.vot.gz \
+        --output-dir keplergood_plots
+
+Existing figures are skipped by default, so an interrupted run can be resumed.
+Use ``--overwrite`` to recreate them. The default input pattern is ``*.xml``;
+it can be changed with ``--pattern``.
 """
 
 from __future__ import annotations
@@ -89,8 +103,13 @@ def read_epoch_photometry(path: Path) -> tuple[str, np.ndarray, np.ndarray]:
     return source_id, time[order], mag[order]
 
 
-def read_rotation_segments(path: Path, source_id: str) -> list[dict[str, float]]:
-    table = Table.read(path)
+def read_rotation_segments(
+    source: Path | Table,
+    source_id: str,
+    source_index: dict[str, int] | None = None,
+) -> list[dict[str, float]]:
+    """Read the segment arrays for one source from a path or cached table."""
+    table = Table.read(source) if isinstance(source, (str, Path)) else source
     if len(table) == 0:
         raise ValueError("The rotation-modulation VOTable is empty.")
 
@@ -111,13 +130,21 @@ def read_rotation_segments(path: Path, source_id: str) -> list[dict[str, float]]
             f"Available columns are: {table.colnames}"
         )
 
-    matches = np.flatnonzero(np.asarray(table[source_name]).astype(str) == source_id)
-    if matches.size == 0:
-        raise ValueError(f"Source {source_id} is not present in '{path}'.")
-    if matches.size > 1:
-        raise ValueError(f"Multiple rows were found for source {source_id} in '{path}'.")
+    if source_index is None:
+        matches = np.flatnonzero(np.asarray(table[source_name]).astype(str) == source_id)
+        if matches.size == 0:
+            raise ValueError(f"Source {source_id} is not present in the segment table.")
+        if matches.size > 1:
+            raise ValueError(
+                f"Multiple rows were found for source {source_id} in the segment table."
+            )
+        row_number = int(matches[0])
+    else:
+        if source_id not in source_index:
+            raise ValueError(f"Source {source_id} is not present in the segment table.")
+        row_number = source_index[source_id]
 
-    row = table[int(matches[0])]
+    row = table[row_number]
 
     start = to_float_array(row[lookup["segments_start_time"]])
     end = to_float_array(row[lookup["segments_end_time"]])
@@ -207,14 +234,15 @@ def fold_segment(
 
 def make_figure(
     epoch_path: Path,
-    segments_path: Path,
+    segments_source: Path | Table,
     output_path: Path,
     max_fap: float | None,
     ncols: int,
     show: bool,
-) -> None:
+    source_index: dict[str, int] | None = None,
+) -> tuple[str, int]:
     source_id, time, mag = read_epoch_photometry(epoch_path)
-    all_segments = read_rotation_segments(segments_path, source_id)
+    all_segments = read_rotation_segments(segments_source, source_id, source_index)
 
     selected = [s for s in all_segments if segment_has_period(s, max_fap)]
     if not selected:
@@ -299,15 +327,97 @@ def make_figure(
     if show:
         plt.show()
     plt.close(fig)
+    return source_id, plotted
+
+
+def output_name(epoch_path: Path, source_id: str) -> str:
+    """Build a stable output filename, independent of the input prefix."""
+    return f"folded_rotation_segments_{source_id}.png"
+
+
+def process_directory(
+    epoch_dir: Path,
+    segments_path: Path,
+    output_dir: Path,
+    pattern: str,
+    max_fap: float | None,
+    ncols: int,
+    overwrite: bool,
+) -> None:
+    """Plot every compatible epoch-photometry file in a directory."""
+    if not epoch_dir.is_dir():
+        raise NotADirectoryError(f"Epoch-photometry directory not found: {epoch_dir}")
+
+    epoch_files = sorted(path for path in epoch_dir.glob(pattern) if path.is_file())
+    if not epoch_files:
+        raise FileNotFoundError(
+            f"No files matching '{pattern}' were found in '{epoch_dir}'."
+        )
+
+    # Reading the catalogue once is important when hundreds or thousands of
+    # epoch-photometry files are processed.
+    segments_table = Table.read(segments_path)
+    lookup = {name.lower(): name for name in segments_table.colnames}
+    source_name = lookup.get("source_id", lookup.get("sourceid"))
+    if source_name is None:
+        raise KeyError("No source_id/sourceid column found in the segment table.")
+    source_ids = np.asarray(segments_table[source_name]).astype(str)
+    if len(set(source_ids)) != len(source_ids):
+        raise ValueError("The segment table contains duplicate source_id values.")
+    source_index = {source_id: i for i, source_id in enumerate(source_ids)}
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    completed = 0
+    skipped = 0
+    failed: list[tuple[Path, str]] = []
+
+    for index, epoch_path in enumerate(epoch_files, start=1):
+        try:
+            source_id, _, _ = read_epoch_photometry(epoch_path)
+            output_path = output_dir / output_name(epoch_path, source_id)
+            if output_path.exists() and not overwrite:
+                print(f"[{index}/{len(epoch_files)}] SKIP {source_id}: output exists")
+                skipped += 1
+                continue
+
+            print(f"[{index}/{len(epoch_files)}] Processing {source_id}")
+            make_figure(
+                epoch_path=epoch_path,
+                segments_source=segments_table,
+                output_path=output_path,
+                max_fap=max_fap,
+                ncols=ncols,
+                show=False,
+                source_index=source_index,
+            )
+            completed += 1
+        except Exception as exc:
+            failed.append((epoch_path, str(exc)))
+            print(f"[{index}/{len(epoch_files)}] ERROR {epoch_path.name}: {exc}")
+
+    print("\nBatch summary")
+    print(f"  Input files: {len(epoch_files)}")
+    print(f"  Figures created: {completed}")
+    print(f"  Existing figures skipped: {skipped}")
+    print(f"  Failed: {len(failed)}")
+    if failed:
+        print("\nFailed files:")
+        for path, message in failed:
+            print(f"  {path.name}: {message}")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    input_group = parser.add_mutually_exclusive_group(required=True)
+    input_group.add_argument(
         "--epoch",
-        required=True,
         type=Path,
         help="Gaia epoch-photometry XML/VOTable downloaded from the Gaia Archive",
+    )
+    input_group.add_argument(
+        "--epoch-dir",
+        type=Path,
+        help="Directory containing epoch-photometry files to process in batch",
     )
     parser.add_argument(
         "--segments",
@@ -319,7 +429,18 @@ def parse_args() -> argparse.Namespace:
         "--output",
         type=Path,
         default=Path("folded_rotation_segments.png"),
-        help="Output figure",
+        help="Output figure in single-source mode",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("folded_rotation_segments"),
+        help="Output directory in batch mode (default: folded_rotation_segments)",
+    )
+    parser.add_argument(
+        "--pattern",
+        default="*.xml",
+        help="Input filename pattern in batch mode (default: *.xml)",
     )
     parser.add_argument(
         "--max-fap",
@@ -337,19 +458,37 @@ def parse_args() -> argparse.Namespace:
         help=f"Number of subplot columns (default: {NCOLS})",
     )
     parser.add_argument("--show", action="store_true", help="Display the figure interactively")
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Overwrite figures that already exist in batch mode",
+    )
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
-    make_figure(
-        epoch_path=args.epoch,
-        segments_path=args.segments,
-        output_path=args.output,
-        max_fap=args.max_fap,
-        ncols=args.ncols,
-        show=args.show,
-    )
+    if args.epoch_dir is not None:
+        if args.show:
+            raise ValueError("--show is available only in single-source mode.")
+        process_directory(
+            epoch_dir=args.epoch_dir,
+            segments_path=args.segments,
+            output_dir=args.output_dir,
+            pattern=args.pattern,
+            max_fap=args.max_fap,
+            ncols=args.ncols,
+            overwrite=args.overwrite,
+        )
+    else:
+        make_figure(
+            epoch_path=args.epoch,
+            segments_source=args.segments,
+            output_path=args.output,
+            max_fap=args.max_fap,
+            ncols=args.ncols,
+            show=args.show,
+        )
 
 
 if __name__ == "__main__":
