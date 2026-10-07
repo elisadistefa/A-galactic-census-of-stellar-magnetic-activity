@@ -18,6 +18,9 @@ paper *Gaia Data Release 4: A Galactic census of stellar magnetic activity*.
 - `queries/query_correlation_parameters.sql` retrieves the segment-level Pearson
   correlation coefficients between the Gaia `G` magnitude and the
   `(G_BP - G_RP)` colour, together with their significance values.
+- `queries/flare_temperature/query_flare_temperature_input.sql` retrieves the
+  flare excess fluxes and GSP-Phot effective temperatures required by
+  `compute_flare_temperatures.py`.
 - `queries/appendix_b2/` contains the queries used for the
   binary-contamination analysis presented in Appendix B.2.
 - `queries/appendix_b3/` contains the query used to retrieve the overlap
@@ -31,6 +34,10 @@ paper *Gaia Data Release 4: A Galactic census of stellar magnetic activity*.
   paper.
 - `scripts/compute_correlation_parameters.py` computes global colour--magnitude
   correlation indicators from the arrays returned by the Gaia Archive.
+- `scripts/compute_flare_temperatures.py` estimates flare black-body
+  temperatures from the `G`-, `BP`-, and `RP`-band excess fluxes in
+  `gaiadr4.vari_flaring_star`, using the stellar effective temperature from
+  `gaiadr4.ap_xp` and the Gaia DR4 passband response functions.
 - `scripts/plot_all_rotation_segments.py` plots the Gaia epoch-photometry
   segments with a measured rotation period, phase-folded according to the
   period stored for each segment. It can process either one source or a
@@ -50,6 +57,14 @@ paper *Gaia Data Release 4: A Galactic census of stellar magnetic activity*.
 - `examples/source_960233363151631104/` contains Gaia epoch photometry, the
   corresponding rotational-modulation result, and the reference phase-folded
   figure produced by `plot_all_rotation_segments.py`.
+- `examples/flare_temperature/` contains a small Gaia Archive query result and
+  the corresponding event-level temperatures produced by
+  `compute_flare_temperatures.py`.
+
+### Passbands
+
+- `data/passbands/ExtPhotSystemDR4_v3.5.csv` contains the Gaia DR4 `G`, `BP`,
+  and `RP` response functions used for the flare-temperature calculation.
 
 ## Requirements
 
@@ -79,6 +94,43 @@ python3 scripts/compute_correlation_parameters.py INPUT.vot.gz \
     --output correlation_parameters.csv \
     --p-threshold 0.05
 ```
+
+### Flare-temperature calculation
+
+The input VOTable for `compute_flare_temperatures.py` can be generated with
+`queries/flare_temperature/query_flare_temperature_input.sql`. The query
+retrieves the aligned arrays containing the flare times, three-band excess
+fluxes, and quiet-state reference models, and joins them to the GSP-Phot
+effective temperature and its confidence limits.
+
+To run the example from the repository root:
+
+```bash
+python3 scripts/compute_flare_temperatures.py \
+    examples/flare_temperature/flare_temperature_input.vot.gz \
+    --passbands data/passbands/ExtPhotSystemDR4_v3.5.csv \
+    --output examples/flare_temperature/expected_flare_temperatures.csv
+```
+
+Temperatures are evaluated for flare events whose quiet state was represented
+by the harmonic model (`reference_model = 0`). For each eligible event, the
+script independently derives temperatures from the `BP/RP`, `G/RP`, and
+`G/BP` excess-flux ratios. The output assigns the following ranking:
+
+- rank 1: all three estimates are valid and their relative spread is at most
+  20%; `tflare` is their mean;
+- rank 2: all three estimates are valid and their relative spread is between
+  20% and 40%; `tflare` is their mean;
+- rank 3: the `BP/RP` estimate is valid, but the three-band estimates are
+  incomplete or have a relative spread greater than 40%; `tflare` is the
+  `BP/RP` colour temperature.
+
+No rank or final temperature is assigned when the `BP/RP` ratio has no
+physically valid solution within the adopted temperature grid. The individual
+temperature estimates, their statuses, the relative spread, and the quality
+flag are retained in the output for diagnostic purposes. The two spread
+thresholds can be changed with `--max-relative-spread` and
+`--tentative-relative-spread`.
 
 ### Rotation-segment visualisation
 
@@ -156,6 +208,7 @@ Complete command-line options are available with:
 ```bash
 python3 scripts/classify_quality_samples.py --help
 python3 scripts/compute_correlation_parameters.py --help
+python3 scripts/compute_flare_temperatures.py --help
 python3 scripts/plot_all_rotation_segments.py --help
 python3 scripts/plot_cycle_rotation_segment_catalogue.py --help
 python3 scripts/plot_flare_segments.py --help
