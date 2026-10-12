@@ -5,14 +5,15 @@ The input table is the VOTable produced by
 ``queries/flare_temperature/query_flare_temperature_input.sql``. Each row
 contains one source and aligned arrays describing its detected flares.
 
-For every event whose quiet state was represented by the harmonic reference
-model (``reference_model == 0``), the script derives three independent flare
-temperatures from the BP/RP, G/RP, and G/BP excess-flux ratios. The final
-temperature is ranked as follows: rank 1 is the mean of three estimates with
-relative spread <= 20%; rank 2 is the mean with spread between 20% and 40%;
-rank 3 is the BP/RP colour temperature when the three-band estimates are
-incomplete or more discrepant. No temperature is assigned if BP/RP itself has
-no physically valid solution.
+The script can process events whose quiet state was represented either by the
+harmonic model (``reference_model == 0``), by the segment mean
+(``reference_model == 1``), or by both. Harmonic-only processing remains the
+default. Three independent temperatures are derived from the BP/RP, G/RP, and
+G/BP excess-flux ratios. Rank 1 is the mean of three estimates with relative
+spread <= 20%; rank 2 is the mean with spread between 20% and 40%; rank 3 is
+the BP/RP colour temperature when the three-band estimates are incomplete or
+more discrepant. No temperature is assigned if BP/RP itself has no physically
+valid solution.
 
 The calculation is performed in photo-electron space. For passband X, the
 tabulated response is used to compute
@@ -41,6 +42,7 @@ LIGHT_SPEED = 299792458.0  # m s-1
 BOLTZMANN_CONSTANT = 1.380649e-23  # J K-1
 UNDEFINED_PASSBAND_VALUE = 99.99
 HARMONIC_REFERENCE_MODEL = 0
+MEAN_REFERENCE_MODEL = 1
 
 REQUIRED_COLUMNS = {
     "source_id",
@@ -59,6 +61,8 @@ OUTPUT_COLUMNS = [
     "flare_index",
     "flare_time",
     "reference_model",
+    "reference_model_name",
+    "reference_quality_flag",
     "teff_gspphot",
     "teff_gspphot_lower",
     "teff_gspphot_upper",
@@ -105,6 +109,18 @@ def scalar_float(value) -> float:
     """Convert an Astropy scalar, including a masked value, to float."""
     array = as_float_array(value)
     return float(array[0]) if array.size else np.nan
+
+
+def describe_reference_model(value: float) -> tuple[str, str]:
+    """Return the model name and its independent reliability classification."""
+    if not np.isfinite(value):
+        return "unknown", "invalid_reference_model"
+    model = int(value)
+    if model == HARMONIC_REFERENCE_MODEL:
+        return "harmonic", "harmonic_reference"
+    if model == MEAN_REFERENCE_MODEL:
+        return "mean", "mean_reference"
+    return f"unknown_{model}", "unsupported_reference_model"
 
 
 def validate_passband(
@@ -305,12 +321,17 @@ def blank_result(
 ) -> dict[str, object]:
     """Create an event-level result populated with input values and NaNs."""
     result: dict[str, object] = {name: np.nan for name in OUTPUT_COLUMNS}
+    reference_model_name, reference_quality_flag = describe_reference_model(
+        reference_model
+    )
     result.update(
         {
             "source_id": source_id,
             "flare_index": flare_index,
             "flare_time": flare_time,
             "reference_model": reference_model,
+            "reference_model_name": reference_model_name,
+            "reference_quality_flag": reference_quality_flag,
             "teff_gspphot": teff,
             "teff_gspphot_lower": teff_lower,
             "teff_gspphot_upper": teff_upper,
@@ -329,6 +350,7 @@ def analyse_event(
     integrals: BandIntegrals,
     robust_relative_spread: float,
     tentative_relative_spread: float,
+    selected_reference_models: set[int],
 ) -> dict[str, object]:
     """Calculate the three temperatures and assign an event quality flag."""
     reference_model = float(result["reference_model"])
@@ -337,8 +359,19 @@ def analyse_event(
     flux_bp = float(result["absolute_flux_bp"])
     flux_rp = float(result["absolute_flux_rp"])
 
-    if not np.isfinite(reference_model) or int(reference_model) != HARMONIC_REFERENCE_MODEL:
-        result["quality_flag"] = "non_harmonic_reference_model"
+    if not np.isfinite(reference_model):
+        result["quality_flag"] = "invalid_reference_model"
+        return result
+    reference_model_int = int(reference_model)
+    if reference_model_int not in (HARMONIC_REFERENCE_MODEL, MEAN_REFERENCE_MODEL):
+        result["quality_flag"] = "unsupported_reference_model"
+        return result
+    if reference_model_int not in selected_reference_models:
+        result["quality_flag"] = (
+            "non_harmonic_reference_model"
+            if selected_reference_models == {HARMONIC_REFERENCE_MODEL}
+            else "reference_model_not_selected"
+        )
         return result
 
     if not np.isfinite(teff) or teff <= 0.0:
@@ -417,6 +450,7 @@ def process_catalogue(
     robust_relative_spread: float,
     tentative_relative_spread: float,
     passband_file: str,
+    selected_reference_models: set[int],
 ) -> list[dict[str, object]]:
     """Expand source-level arrays and calculate event-level temperatures."""
     table = Table.read(input_path)
@@ -466,6 +500,7 @@ def process_catalogue(
                     integrals,
                     robust_relative_spread,
                     tentative_relative_spread,
+                    selected_reference_models,
                 )
             )
 
@@ -483,11 +518,18 @@ def write_csv(path: Path, rows: list[dict[str, object]]) -> None:
 
 def print_summary(rows: list[dict[str, object]], output_path: Path) -> None:
     counts: dict[str, int] = {}
+    reference_counts: dict[str, int] = {}
     for row in rows:
         flag = str(row["quality_flag"])
         counts[flag] = counts.get(flag, 0) + 1
+        reference_flag = str(row["reference_quality_flag"])
+        reference_counts[reference_flag] = reference_counts.get(reference_flag, 0) + 1
 
     print(f"Flare events: {len(rows)}")
+    print("Reference models:")
+    for flag in sorted(reference_counts):
+        print(f"  {flag}: {reference_counts[flag]}")
+    print("Temperature results:")
     for flag in sorted(counts):
         print(f"  {flag}: {counts[flag]}")
     print(f"Output: {output_path}")
@@ -511,6 +553,15 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=Path("flare_temperatures.csv"),
         help="Output event-level CSV (default: flare_temperatures.csv)",
+    )
+    parser.add_argument(
+        "--reference-model",
+        choices=("harmonic", "mean", "all"),
+        default="harmonic",
+        help=(
+            "Quiet-state reference models to process: harmonic (model 0), "
+            "mean (model 1), or all (default: harmonic)"
+        ),
     )
     parser.add_argument(
         "--temperature-min",
@@ -574,12 +625,18 @@ def main() -> None:
     )
     passbands = read_passbands(args.passbands)
     integrals = compute_band_integrals(passbands, temperature)
+    selected_reference_models = {
+        "harmonic": {HARMONIC_REFERENCE_MODEL},
+        "mean": {MEAN_REFERENCE_MODEL},
+        "all": {HARMONIC_REFERENCE_MODEL, MEAN_REFERENCE_MODEL},
+    }[args.reference_model]
     rows = process_catalogue(
         input_path=args.input,
         integrals=integrals,
         robust_relative_spread=args.max_relative_spread,
         tentative_relative_spread=args.tentative_relative_spread,
         passband_file=args.passbands.name,
+        selected_reference_models=selected_reference_models,
     )
     write_csv(args.output, rows)
     print_summary(rows, args.output)
