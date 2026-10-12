@@ -21,6 +21,9 @@ paper *Gaia Data Release 4: A Galactic census of stellar magnetic activity*.
 - `queries/flare_temperature/query_flare_temperature_input.sql` retrieves the
   flare excess fluxes and GSP-Phot effective temperatures required by
   `compute_flare_temperatures.py`.
+- `queries/flare_energy/query_flare_energy_input.sql` retrieves the aligned
+  flare times, `G`-band excess fluxes, quiet-state reference models, and
+  GSP-Phot distances required by `compute_flare_energy_lower_limits.py`.
 - `queries/appendix_b2/` contains the queries used for the
   binary-contamination analysis presented in Appendix B.2.
 - `queries/appendix_b3/` contains the query used to retrieve the overlap
@@ -38,6 +41,9 @@ paper *Gaia Data Release 4: A Galactic census of stellar magnetic activity*.
   temperatures from the `G`-, `BP`-, and `RP`-band excess fluxes in
   `gaiadr4.vari_flaring_star`, using the stellar effective temperature from
   `gaiadr4.ap_xp` and the Gaia DR4 passband response functions.
+- `scripts/compute_flare_energy_lower_limits.py` estimates lower limits to the
+  flare energy radiated during a Gaia `G`-band transit, using the `G`-band
+  excess flux and the GSP-Phot distance.
 - `scripts/plot_all_rotation_segments.py` plots the Gaia epoch-photometry
   segments with a measured rotation period, phase-folded according to the
   period stored for each segment. It can process either one source or a
@@ -60,6 +66,9 @@ paper *Gaia Data Release 4: A Galactic census of stellar magnetic activity*.
 - `examples/flare_temperature/` contains a small Gaia Archive query result and
   the corresponding event-level temperatures produced by
   `compute_flare_temperatures.py`.
+- `examples/flare_energy/` contains a small Gaia Archive query result and the
+  corresponding event-level lower-limit flare energies produced by
+  `compute_flare_energy_lower_limits.py`.
 
 ### Passbands
 
@@ -159,6 +168,47 @@ and the quality flag are retained in the output for diagnostic purposes. The
 two spread thresholds can be changed with `--max-relative-spread` and
 `--tentative-relative-spread`.
 
+### Flare-energy lower limits
+
+The input VOTable for `compute_flare_energy_lower_limits.py` can be generated
+with `queries/flare_energy/query_flare_energy_input.sql`. The query retrieves
+the aligned arrays containing the flare times, `G`-band excess fluxes, and
+quiet-state reference models, and joins them to the GSP-Phot distance and its
+confidence limits.
+
+To run the example from the repository root:
+
+```bash
+python3.10 scripts/compute_flare_energy_lower_limits.py \
+    examples/flare_energy/input-energy.vot \
+    --output examples/flare_energy/expected_flare_energy_lower_limits.csv
+```
+
+Because the Gaia sampling does not resolve the temporal evolution of a flare,
+the script estimates only the energy radiated during the effective integration
+time of a single `G`-band transit:
+
+```text
+E_low = 4 pi D^2 t_int DeltaF_G.
+```
+
+Here, `D` is the GSP-Phot distance, `t_int = 40 s`, and `DeltaF_G` is the
+`G`-band excess flux produced by the flare. The Gaia excess count rate is
+converted to a mean spectral flux density using the DR4 calibration factor
+`c_lambda,G = 1.45374e-21 W m-2 nm-1 per (electron s-1)`. An approximate
+passband-integrated flux is then obtained by multiplying by the DR4 `G`-band
+FWHM of `431.30 nm`.
+
+GSP-Phot distances are read in metres, and the final energies are reported in
+erg. The output contains one row per flare, including the nominal lower-limit
+energy and the limits obtained from `distance_gspphot_lower` and
+`distance_gspphot_upper`. These bounds account only for the reported distance
+interval and do not include uncertainties in the flare excess flux or in the
+quiet-state model.
+
+The adopted calibration factor, passband FWHM, and integration time can be
+changed with `--g-c-lambda`, `--g-fwhm`, and `--integration-time`, respectively.
+
 ### Rotation-segment visualisation
 
 #### Retrieving the input files from the Gaia Archive
@@ -236,6 +286,7 @@ Complete command-line options are available with:
 python3 scripts/classify_quality_samples.py --help
 python3 scripts/compute_correlation_parameters.py --help
 python3 scripts/compute_flare_temperatures.py --help
+python3 scripts/compute_flare_energy_lower_limits.py --help
 python3 scripts/plot_all_rotation_segments.py --help
 python3 scripts/plot_cycle_rotation_segment_catalogue.py --help
 python3 scripts/plot_flare_segments.py --help
