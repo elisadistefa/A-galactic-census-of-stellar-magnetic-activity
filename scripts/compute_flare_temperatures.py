@@ -414,7 +414,7 @@ def analyse_event(
     )
 
     if bp_rp.status != "ok":
-        result["quality_flag"] = f"no_valid_temperature_{bp_rp.status}"
+        result["quality_flag"] = f"bp_rp_{bp_rp.status}"
         return result
 
     all_three_valid = all(
