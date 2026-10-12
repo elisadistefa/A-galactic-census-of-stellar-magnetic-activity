@@ -112,10 +112,32 @@ python3 scripts/compute_flare_temperatures.py \
     --output examples/flare_temperature/expected_flare_temperatures.csv
 ```
 
-Temperatures are evaluated for flare events whose quiet state was represented
-by the harmonic model (`reference_model = 0`). For each eligible event, the
-script independently derives temperatures from the `BP/RP`, `G/RP`, and
-`G/BP` excess-flux ratios. The output assigns the following ranking:
+By default, temperatures are evaluated only for flare events whose quiet state
+was represented by the harmonic model (`reference_model = 0`). The quiet-state
+reference models to be processed can be selected with `--reference-model`:
+
+- `harmonic`: process only events with `reference_model = 0` (default);
+- `mean`: process only events with `reference_model = 1`;
+- `all`: process events with either reference model.
+
+For example, to process both reference models:
+
+```bash
+python3 scripts/compute_flare_temperatures.py \
+    examples/flare_temperature/flare_temperature_input.vot.gz \
+    --passbands data/passbands/ExtPhotSystemDR4_v3.5.csv \
+    --reference-model all \
+    --output examples/flare_temperature/expected_flare_temperatures.csv
+```
+
+The output columns `reference_model_name` and `reference_quality_flag`
+identify the quiet-state reference adopted for each flare event. This
+information is kept separate from the temperature ranking, allowing results
+based on the harmonic and mean reference models to be analysed independently.
+
+For each selected event, the script independently derives colour temperatures
+from the `BP/RP`, `G/RP`, and `G/BP` excess-flux ratios. The final temperature
+is assigned according to the following ranking:
 
 - rank 1: all three estimates are valid and their relative spread is at most
   20%; `tflare` is their mean;
@@ -126,10 +148,15 @@ script independently derives temperatures from the `BP/RP`, `G/RP`, and
   `BP/RP` colour temperature.
 
 No rank or final temperature is assigned when the `BP/RP` ratio has no
-physically valid solution within the adopted temperature grid. The individual
-temperature estimates, their statuses, the relative spread, and the quality
-flag are retained in the output for diagnostic purposes. The two spread
-thresholds can be changed with `--max-relative-spread` and
+physically valid solution within the adopted temperature grid. In particular,
+`bp_rp_temperature_below_teff` indicates that the `BP/RP` ratio would imply a
+flare temperature below the stellar effective temperature, whereas
+`bp_rp_temperature_above_grid` indicates a solution above the upper limit of
+the adopted temperature grid.
+
+The individual temperature estimates, their statuses, the relative spread,
+and the quality flag are retained in the output for diagnostic purposes. The
+two spread thresholds can be changed with `--max-relative-spread` and
 `--tentative-relative-spread`.
 
 ### Rotation-segment visualisation
